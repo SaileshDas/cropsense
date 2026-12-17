@@ -1,12 +1,55 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Card } from '../../components/common/Card';
 import { useApp } from '../../context/AppContext';
 import { useI18n } from '../../i18n';
-import { Languages, Moon, Sun, Wifi } from 'lucide-react';
+import { notificationService } from '../../services';
+import { NotificationStatus } from '../../types';
+import { Languages, MessageSquare, Moon, Sun, Wifi } from 'lucide-react';
 
 export const SettingsPage: React.FC = () => {
   const { settings, updateSettings } = useApp();
   const { t } = useI18n();
+  const [notifStatus, setNotifStatus] = useState<NotificationStatus | null>(null);
+  const [sensorKey, setSensorKey] = useState('');
+  const [sendingTest, setSendingTest] = useState(false);
+  const [testResult, setTestResult] = useState<string | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    notificationService
+      .getStatus()
+      .then((status) => {
+        if (active) setNotifStatus(status);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSendTest = async () => {
+    setSendingTest(true);
+    setTestResult(null);
+    setTestError(null);
+    try {
+      const res = await notificationService.sendTestMessage(sensorKey.trim() || undefined);
+      if (res.sent) {
+        setTestResult(t('Test WhatsApp message sent.'));
+        setNotifStatus((prev) => ({
+          configured: res.configured,
+          lastSentAt: res.sentAt ?? prev?.lastSentAt ?? null,
+          requiresApiKey: prev?.requiresApiKey,
+        }));
+      } else {
+        setTestError(t(res.detail || 'Could not send test message.'));
+      }
+    } catch (err) {
+      setTestError(err instanceof Error ? err.message : t('Could not send test message.'));
+    } finally {
+      setSendingTest(false);
+    }
+  };
 
   return (
     <div className="space-y-7 max-w-5xl mx-auto animate-print-hit">
@@ -99,6 +142,58 @@ export const SettingsPage: React.FC = () => {
               <div className="w-12 h-7 bg-[#f4efe6] border-2 border-[#161922] shadow-[2px_2px_0_#161922] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-5 peer-checked:after:border-[#161922] after:content-[''] after:absolute after:top-[4px] after:left-[4px] after:bg-[#161922] after:border-2 after:border-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#b6ff2e]" />
             </label>
           </div>
+        </div>
+      </Card>
+
+      <Card title={t('WhatsApp Alerts')} subtitle={t('Critical farm warnings sent via Twilio WhatsApp')}>
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5">
+              <div className="w-10 h-10 rounded-2xl bg-[#f4efe6] border-2 border-[#161922] text-[#161922] shadow-[2px_2px_0_#161922] flex items-center justify-center shrink-0">
+                <MessageSquare size={18} strokeWidth={2.3} />
+              </div>
+              <div>
+                <p className="font-extrabold text-[#161922] text-sm">
+                  {notifStatus?.configured ? t('Twilio WhatsApp configured') : t('Twilio WhatsApp not configured')}
+                </p>
+                <p className="font-mono text-xs text-[#585c6d] mt-0.5">
+                  {notifStatus?.lastSentAt
+                    ? `${t('Last sent')}: ${new Date(notifStatus.lastSentAt).toLocaleString()}`
+                    : t('No alerts sent yet')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleSendTest}
+              disabled={sendingTest || notifStatus?.configured === false}
+              className="press-btn press-btn-primary text-xs self-start sm:self-auto disabled:opacity-50"
+            >
+              <span>{t(sendingTest ? 'Sending...' : 'Send test message')}</span>
+            </button>
+          </div>
+
+          {notifStatus?.requiresApiKey && (
+            <div>
+              <label className="block font-mono text-xs font-bold text-[#585c6d] mb-1">
+                {t('Sensor API Key (X-Sensor-Key)')}
+              </label>
+              <input
+                type="password"
+                value={sensorKey}
+                onChange={(e) => setSensorKey(e.target.value)}
+                placeholder={t('Required to send test alert')}
+                className="w-full sm:max-w-xs bg-[#f4efe6] border-2 border-[#161922] rounded-xl px-3 py-2 font-mono text-xs font-bold text-[#161922]"
+              />
+            </div>
+          )}
+
+          {testResult && (
+            <p className="font-mono text-xs font-bold text-emerald-700">{testResult}</p>
+          )}
+          {testError && (
+            <p className="font-mono text-xs font-bold text-[#c32a10]">{testError}</p>
+          )}
         </div>
       </Card>
     </div>

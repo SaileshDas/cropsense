@@ -8,6 +8,60 @@ from math import ceil
 from .crop_config import get_crop_thresholds
 
 
+# Provisional assumed irrigation water depth (mm) per avoided cycle by irrigation method.
+# 1 mm of water over 1 square metre equals 1 litre.
+SQ_METERS_PER_ACRE = 4046.86
+SQ_METERS_PER_HECTARE = 10000.0
+LITERS_PER_MM_PER_SQ_METER = 1.0
+DEFAULT_IRRIGATION_DEPTH_MM = 30.0
+ASSUMED_IRRIGATION_DEPTH_MM: dict[str, float] = {
+    "drip": 15.0,
+    "sprinkler": 25.0,
+    "furrow": 40.0,
+    "flood": 50.0,
+    "canal": 50.0,
+    "borewell": 35.0,
+    "rainfed": 0.0,
+}
+
+
+def estimate_water_saved(
+    skip_count: int,
+    farm: dict,
+    since_date: str | None,
+    language: str = "en",
+) -> dict:
+    """Estimate litres of irrigation water saved from logged 'skip' decisions."""
+    area = float(farm.get("area", 0) or 0)
+    area_unit = str(farm.get("areaUnit", "acres")).strip().lower()
+    area_m2 = area * (SQ_METERS_PER_HECTARE if area_unit == "hectares" else SQ_METERS_PER_ACRE)
+    irrigation_type = str(farm.get("irrigationType", "")).strip()
+    depth_mm = ASSUMED_IRRIGATION_DEPTH_MM.get(
+        irrigation_type.casefold(),
+        DEFAULT_IRRIGATION_DEPTH_MM,
+    )
+    liters = round(max(0, skip_count) * area_m2 * depth_mm * LITERS_PER_MM_PER_SQ_METER)
+
+    if language == "hi":
+        unit_label = "हेक्टेयर" if area_unit == "hectares" else "एकड़"
+        basis = (
+            f"{area:g} {unit_label} में {irrigation_type or 'मानक'} सिंचाई के लिए "
+            f"{depth_mm:.0f} मिमी अनुमानित गहराई × {skip_count} छोड़े गए सिंचाई चक्रों पर आधारित।"
+        )
+    else:
+        basis = (
+            f"Based on {skip_count} skipped irrigation cycle(s) × {depth_mm:.0f} mm assumed depth "
+            f"for {irrigation_type or 'standard'} irrigation across {area:g} {area_unit}."
+        )
+
+    return {
+        "liters": liters,
+        "isEstimate": True,
+        "basis": basis,
+        "sinceDate": since_date,
+    }
+
+
 def _review_day(forecast: list[dict], threshold: float, hindi: bool) -> str:
     hindi_days = {
         "Today": "आज",

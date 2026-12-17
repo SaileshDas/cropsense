@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -184,6 +185,22 @@ def initialize_database() -> None:
             updated_at TEXT NOT NULL
         )
         """,
+        f"""
+        CREATE TABLE IF NOT EXISTS sent_alerts (
+            id {id_column},
+            alert_type TEXT NOT NULL,
+            farm_id TEXT NOT NULL,
+            sent_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS irrigation_decision_log (
+            id {id_column},
+            farm_id TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            logged_at TEXT NOT NULL
+        )
+        """,
     ]
 
     with _connection() as connection:
@@ -309,6 +326,92 @@ def save_sensor_calibration(
     saved = get_sensor_calibration()
     assert saved is not None
     return saved
+
+
+def get_last_sent_alert_at(alert_type: str, farm_id: str) -> str | None:
+    """Return the most recent ISO timestamp when alert_type was sent for farm_id."""
+    initialize_database()
+    with _connection() as connection:
+        row = connection.execute(
+            _sql(
+                """SELECT sent_at FROM sent_alerts
+                   WHERE alert_type = ? AND farm_id = ?
+                   ORDER BY id DESC LIMIT 1"""
+            ),
+            (alert_type, farm_id),
+        ).fetchone()
+    return row["sent_at"] if row is not None else None
+
+
+def record_sent_alert(alert_type: str, farm_id: str, sent_at: str) -> None:
+    """Persist a sent alert timestamp for debounce tracking."""
+    initialize_database()
+    with _connection() as connection:
+        connection.execute(
+            _sql("INSERT INTO sent_alerts (alert_type, farm_id, sent_at) VALUES (?, ?, ?)"),
+            (alert_type, farm_id, sent_at),
+        )
+
+
+def get_last_notification_sent_at() -> str | None:
+    """Return the timestamp of the most recent sent WhatsApp notification."""
+    initialize_database()
+    with _connection() as connection:
+        row = connection.execute(
+            "SELECT sent_at FROM sent_alerts ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    return row["sent_at"] if row is not None else None
+
+
+def log_irrigation_decision(farm_id: str, decision: str, logged_at: str) -> bool:
+    """Log an irrigation decision ('irrigate' or 'skip') at most once per hour per decision change."""
+    initialize_database()
+    with _connection() as connection:
+        latest = connection.execute(
+            _sql(
+                """SELECT decision, logged_at FROM irrigation_decision_log
+                   WHERE farm_id = ? ORDER BY id DESC LIMIT 1"""
+            ),
+            (farm_id,),
+        ).fetchone()
+        if latest is not None:
+            if latest["decision"] == decision:
+                return False
+            try:
+                prev_dt = datetime.fromisoformat(latest["logged_at"])
+                curr_dt = datetime.fromisoformat(logged_at)
+                if prev_dt.tzinfo is None:
+                    prev_dt = prev_dt.replace(tzinfo=timezone.utc)
+                if curr_dt.tzinfo is None:
+                    curr_dt = curr_dt.replace(tzinfo=timezone.utc)
+                if curr_dt - prev_dt < timedelta(hours=1):
+                    return False
+            except ValueError:
+                pass
+        connection.execute(
+            _sql("INSERT INTO irrigation_decision_log (farm_id, decision, logged_at) VALUES (?, ?, ?)"),
+            (farm_id, decision, logged_at),
+        )
+        return True
+
+
+def get_irrigation_skip_summary(farm_id: str) -> tuple[int, str | None]:
+    """Return (skip_count, earliest_logged_at) for farm_id."""
+    initialize_database()
+    with _connection() as connection:
+        row = connection.execute(
+            _sql(
+                """SELECT
+                       COALESCE(SUM(CASE WHEN decision = 'skip' THEN 1 ELSE 0 END), 0) AS skip_count,
+                       MIN(logged_at) AS since_date
+                   FROM irrigation_decision_log
+                   WHERE farm_id = ?"""
+            ),
+            (farm_id,),
+        ).fetchone()
+    if row is None:
+        return 0, None
+    return int(row["skip_count"] or 0), row["since_date"]
 
 
 def get_profile() -> dict | None:

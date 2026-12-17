@@ -1,14 +1,51 @@
 import React, { useEffect, useState } from 'react';
 import { Card } from '../../components/common/Card';
 import { advisoryService } from '../../services';
+import { isSpeechSupported, speakTexts, stopSpeaking } from '../../services/speech';
 import { Advisory } from '../../types';
-import { ClipboardCheck, Clock, CheckCircle2, AlertCircle, HelpCircle } from 'lucide-react';
+import { ClipboardCheck, Clock, CheckCircle2, AlertCircle, HelpCircle, Volume2, Square } from 'lucide-react';
 import { useI18n } from '../../i18n';
 
 export const AdvisoryPage: React.FC = () => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [advisories, setAdvisories] = useState<Advisory[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [speakingId, setSpeakingId] = useState<string | 'all' | null>(null);
+  const speechSupported = isSpeechSupported();
+
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+    };
+  }, []);
+
+  const handleStop = () => {
+    stopSpeaking();
+    setSpeakingId(null);
+  };
+
+  const handleListenItem = (item: Advisory) => {
+    if (speakingId === item.id) {
+      handleStop();
+      return;
+    }
+    setSpeakingId(item.id);
+    speakTexts([item.whatFarmerShouldDo, item.why], language, () => {
+      setSpeakingId((current) => (current === item.id ? null : current));
+    });
+  };
+
+  const handleListenAll = () => {
+    if (speakingId === 'all') {
+      handleStop();
+      return;
+    }
+    const texts = advisories.flatMap((item) => [item.whatFarmerShouldDo, item.why]);
+    setSpeakingId('all');
+    speakTexts(texts, language, () => {
+      setSpeakingId((current) => (current === 'all' ? null : current));
+    });
+  };
 
   useEffect(() => {
     advisoryService
@@ -47,13 +84,46 @@ export const AdvisoryPage: React.FC = () => {
       </div>
 
       {/* Visual Advisory Header Banner */}
-      <div className="rounded-[22px] border-2 border-[#161922] bg-[#2b2f8f] p-6 text-white shadow-[4px_4px_0_#161922]">
-        <span className="font-mono text-xs font-bold uppercase tracking-wider text-[#b6ff2e]">
-          {t('Daily Agronomy Advice')}
-        </span>
-        <h3 className="mt-1 text-xl sm:text-2xl font-black tracking-tight">
-          {advisories.length} {t(advisories.length === 1 ? 'task' : 'tasks')} {t('for your crop today')}
-        </h3>
+      <div className="rounded-[22px] border-2 border-[#161922] bg-[#2b2f8f] p-6 text-white shadow-[4px_4px_0_#161922] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <span className="font-mono text-xs font-bold uppercase tracking-wider text-[#b6ff2e]">
+            {t('Daily Agronomy Advice')}
+          </span>
+          <h3 className="mt-1 text-xl sm:text-2xl font-black tracking-tight">
+            {advisories.length} {t(advisories.length === 1 ? 'task' : 'tasks')} {t('for your crop today')}
+          </h3>
+        </div>
+        {speechSupported && advisories.length > 0 && (
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleListenAll}
+              className="inline-flex items-center gap-2 rounded-full border-2 border-[#161922] bg-[#b6ff2e] text-[#161922] px-4 py-2 font-mono text-xs font-bold uppercase tracking-wider shadow-[2px_2px_0_#161922] hover:bg-[#c8ff5c] cursor-pointer"
+            >
+              {speakingId === 'all' ? (
+                <>
+                  <Square size={14} strokeWidth={2.5} />
+                  <span>{t('Stop')}</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 size={15} strokeWidth={2.5} />
+                  <span>{t('Listen to all')}</span>
+                </>
+              )}
+            </button>
+            {speakingId !== null && speakingId !== 'all' && (
+              <button
+                type="button"
+                onClick={handleStop}
+                className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#161922] bg-[#fdfbf7] text-[#161922] px-3.5 py-2 font-mono text-xs font-bold uppercase tracking-wider shadow-[2px_2px_0_#161922] hover:bg-[#f4efe6] cursor-pointer"
+              >
+                <Square size={13} strokeWidth={2.5} />
+                <span>{t('Stop')}</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Actionable Advisories List */}
@@ -76,15 +146,41 @@ export const AdvisoryPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-              <span
-                className={`font-mono text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full border-2 border-[#161922] shadow-[1.5px_1.5px_0_#161922] ${
-                  item.priority === 'urgent'
-                    ? 'bg-[#ff5a36] text-white'
-                    : 'bg-[#f4efe6] text-[#161922]'
-                }`}
-              >
-                {t(item.priority === 'urgent' ? 'Important' : 'Routine')}
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                {speechSupported && (
+                  <button
+                    type="button"
+                    onClick={() => handleListenItem(item)}
+                    aria-label={speakingId === item.id ? t('Stop') : t('Listen')}
+                    className={`inline-flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full border-2 border-[#161922] shadow-[1.5px_1.5px_0_#161922] cursor-pointer transition-colors ${
+                      speakingId === item.id
+                        ? 'bg-[#2b2f8f] text-white'
+                        : 'bg-[#f4efe6] text-[#161922] hover:bg-[#b6ff2e]'
+                    }`}
+                  >
+                    {speakingId === item.id ? (
+                      <>
+                        <Square size={12} strokeWidth={2.5} />
+                        <span>{t('Stop')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 size={13} strokeWidth={2.5} />
+                        <span>{t('Listen')}</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                <span
+                  className={`font-mono text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full border-2 border-[#161922] shadow-[1.5px_1.5px_0_#161922] ${
+                    item.priority === 'urgent'
+                      ? 'bg-[#ff5a36] text-white'
+                      : 'bg-[#f4efe6] text-[#161922]'
+                  }`}
+                >
+                  {t(item.priority === 'urgent' ? 'Important' : 'Routine')}
+                </span>
+              </div>
             </div>
 
             {/* Farmer Checklist Format */}

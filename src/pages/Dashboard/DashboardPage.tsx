@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n';
 import { weatherService, cropHealthService, irrigationService, alertService, farmService } from '../../services';
 import { WeatherData, CropHealth, IrrigationRecommendation, Alert, Farm, Farmer } from '../../types';
 import { SoilMoistureBar } from '../../components/common/SoilMoistureBar';
+import { DataSourceNotice } from '../../components/common/DataSourceNotice';
 
 export const DashboardPage: React.FC = () => {
   const { t } = useI18n();
@@ -16,6 +17,7 @@ export const DashboardPage: React.FC = () => {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showWaterBasis, setShowWaterBasis] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -263,6 +265,55 @@ export const DashboardPage: React.FC = () => {
           </Link>
         </div>
       </div>
+
+      {/* Water Saved Estimate Stat Card */}
+      {irrigation.waterSavedEstimate && (
+        <div
+          role="button"
+          tabIndex={0}
+          aria-expanded={showWaterBasis}
+          onClick={() => setShowWaterBasis((prev) => !prev)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setShowWaterBasis((prev) => !prev);
+            }
+          }}
+          className="rounded-[22px] border-2 border-[#161922] bg-[#f0f9db] p-5 shadow-[4px_4px_0_#161922] cursor-pointer transition-transform hover:-translate-y-0.5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-2xl bg-[#b6ff2e] text-[#161922] border-2 border-[#161922] shadow-[2px_2px_0_#161922] flex items-center justify-center shrink-0">
+                <Droplets size={20} strokeWidth={2.5} />
+              </div>
+              <div>
+                <div className="text-lg sm:text-xl font-black text-[#161922] tracking-tight">
+                  {t('about')}{' '}
+                  {irrigation.waterSavedEstimate.liters.toLocaleString()}{' '}
+                  {t('litres saved since tracking began')}
+                </div>
+                <p className="font-mono text-xs font-bold text-[#585c6d] mt-0.5">
+                  {irrigation.waterSavedEstimate.sinceDate
+                    ? `${t('Tracking since')} ${new Date(irrigation.waterSavedEstimate.sinceDate).toLocaleDateString()} · `
+                    : ''}
+                  {t(showWaterBasis ? 'Tap to hide calculation' : 'Tap to view basis')}
+                </p>
+              </div>
+            </div>
+            <div className="shrink-0 self-start sm:self-center">
+              <DataSourceNotice
+                source="Estimated water saving"
+                isFallback={irrigation.waterSavedEstimate.isEstimate}
+              />
+            </div>
+          </div>
+          {showWaterBasis && (
+            <p className="mt-3 pt-3 border-t-2 border-[#161922]/15 font-mono text-xs font-semibold text-[#161922]">
+              {irrigation.waterSavedEstimate.basis}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Main Alert Banner */}
       {mainAlert && (

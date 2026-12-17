@@ -20,6 +20,7 @@ import {
   SoilSensorStatus,
 } from '../../types';
 import { SoilMoistureBar } from '../../components/common/SoilMoistureBar';
+import { SoilMoistureChart } from '../../components/common/SoilMoistureChart';
 import { Card } from '../../components/common/Card';
 
 export const IrrigationPage: React.FC = () => {
@@ -50,7 +51,7 @@ export const IrrigationPage: React.FC = () => {
     try {
       const [status, hist] = await Promise.all([
         irrigationService.getSensorStatus(),
-        irrigationService.getSensorHistory(6),
+        irrigationService.getSensorHistory(48),
       ]);
       setSensorStatus(status);
       setHistory(hist.readings);
@@ -480,6 +481,9 @@ export const IrrigationPage: React.FC = () => {
               )}
             </div>
           </form>
+
+          {/* Soil Moisture History Chart */}
+          <SoilMoistureChart readings={history} />
 
           {/* Recent Sensor Readings */}
           {history.length > 0 && (

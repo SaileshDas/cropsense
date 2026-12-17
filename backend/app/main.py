@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -17,15 +18,25 @@ from .data import FALLBACK_SOIL_MOISTURE
 from .database import (
     check_database_connection,
     database_mode,
+    get_irrigation_skip_summary,
     get_latest_soil_sensor_reading,
+    get_last_notification_sent_at,
+    get_last_sent_alert_at,
     get_profile,
     get_sensor_calibration,
     get_soil_sensor_readings,
+    log_irrigation_decision,
+    record_sent_alert,
     save_profile,
     save_sensor_calibration,
     save_soil_sensor_reading,
 )
-from .predictions import build_advisories, build_alerts, predict
+from .notifications import (
+    format_whatsapp_recipient,
+    is_whatsapp_configured,
+    send_whatsapp,
+)
+from .predictions import build_advisories, build_alerts, estimate_water_saved, predict
 from .weather import get_weather
 
 try:
@@ -72,6 +83,7 @@ _weather_cache: dict | None = None
 _weather_cache_until: datetime | None = None
 _weather_cache_key: tuple[float, float, float] | None = None
 _weather_lock = asyncio.Lock()
+logger = logging.getLogger(__name__)
 # Stop treating the sensor as live shortly after its regular updates stop.
 SOIL_SENSOR_MAX_AGE = timedelta(minutes=2)
 
@@ -170,6 +182,58 @@ async def current_weather(farm: dict) -> dict:
     return _weather_cache
 
 
+def _notify_critical_alerts(
+    profile: dict,
+    weather: dict,
+    soil_moisture: float,
+    soil_source: str,
+    alerts: list[dict],
+    language: str,
+) -> None:
+    """Best-effort WhatsApp notification for critical alerts, debounced per alert type."""
+    try:
+        if not is_whatsapp_configured():
+            return
+        farmer = profile["farmer"]
+        farm = profile["farm"]
+        recipient = format_whatsapp_recipient(farmer.get("phone", ""))
+        if not recipient:
+            return
+
+        critical = [alert for alert in alerts if alert.get("severity") == "critical"]
+        if not critical:
+            return
+
+        preferred_lang = farmer.get("preferredLanguage", language)
+        if preferred_lang != language:
+            localized_prediction = predict(weather, soil_moisture, soil_source, farm, preferred_lang)
+            localized_alerts = build_alerts(weather, localized_prediction, preferred_lang)
+            critical = [alert for alert in localized_alerts if alert.get("severity") == "critical"]
+
+        now = datetime.now(timezone.utc)
+        farm_id = farm.get("id", "farm_01")
+        for alert in critical:
+            alert_type = alert.get("type", "")
+            if not alert_type:
+                continue
+            last_sent_raw = get_last_sent_alert_at(alert_type, farm_id)
+            if last_sent_raw:
+                try:
+                    last_sent = datetime.fromisoformat(last_sent_raw)
+                    if last_sent.tzinfo is None:
+                        last_sent = last_sent.replace(tzinfo=timezone.utc)
+                    if now - last_sent < timedelta(hours=6):
+                        continue
+                except ValueError:
+                    pass
+
+            message = f"CropSense: {alert['title']} — {alert['actionRequired']}"
+            if send_whatsapp(recipient, message):
+                record_sent_alert(alert_type, farm_id, now.isoformat())
+    except Exception as exc:
+        logger.warning("Critical alert notification failed: %s", exc)
+
+
 async def current_report(language: str = "en") -> dict:
     profile = required_profile()
     farm = profile["farm"]
@@ -187,6 +251,16 @@ async def current_report(language: str = "en") -> dict:
     else:
         soil_source = "estimated fallback"
     prediction = predict(weather, soil_moisture, soil_source, farm, language)
+    farm_id = farm.get("id", "farm_01")
+    decision = "irrigate" if prediction["irrigation"]["irrigationStatus"] == "Irrigate immediately" else "skip"
+    log_irrigation_decision(farm_id, decision, datetime.now(timezone.utc).isoformat())
+    skip_count, since_date = get_irrigation_skip_summary(farm_id)
+    prediction["irrigation"]["waterSavedEstimate"] = estimate_water_saved(
+        skip_count,
+        farm,
+        since_date,
+        language,
+    )
     prediction["irrigation"]["sensorConnected"] = sensor_reading is not None
     prediction["irrigation"]["sensorReading"] = (
         {
@@ -199,10 +273,12 @@ async def current_report(language: str = "en") -> dict:
         if sensor_reading
         else None
     )
+    alerts_list = build_alerts(weather, prediction, language)
+    _notify_critical_alerts(profile, weather, soil_moisture, soil_source, alerts_list, language)
     return {
         "weather": weather,
         **prediction,
-        "alerts": build_alerts(weather, prediction, language),
+        "alerts": alerts_list,
         "advisories": build_advisories(weather, prediction, language),
     }
 
@@ -426,3 +502,54 @@ async def alerts(language: str = "en") -> list[dict]:
 @app.get("/api/advisories")
 async def advisories(language: str = "en") -> list[dict]:
     return (await current_report(language))["advisories"]
+
+
+@app.get("/api/notifications/status")
+def notification_status() -> dict:
+    return {
+        "configured": is_whatsapp_configured(),
+        "lastSentAt": get_last_notification_sent_at(),
+        "requiresApiKey": bool(os.environ.get("CROPSENSE_SENSOR_API_KEY", "").strip()),
+    }
+
+
+@app.post("/api/notifications/test")
+def send_test_notification(
+    x_sensor_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+    api_key: str | None = Query(default=None, alias="apiKey"),
+) -> dict:
+    _verify_sensor_api_key(x_sensor_key, authorization, api_key)
+    if not is_whatsapp_configured():
+        return {
+            "sent": False,
+            "configured": False,
+            "detail": "Twilio WhatsApp is not configured.",
+        }
+    profile_data = required_profile()
+    farmer_data = profile_data["farmer"]
+    farm_data = profile_data["farm"]
+    recipient = format_whatsapp_recipient(farmer_data.get("phone", ""))
+    if not recipient:
+        return {
+            "sent": False,
+            "configured": True,
+            "detail": "Farmer phone number is missing.",
+        }
+    lang = farmer_data.get("preferredLanguage", "en")
+    message = (
+        "CropSense टेस्ट संदेश: WhatsApp अलर्ट सही से काम कर रहे हैं।"
+        if lang == "hi"
+        else "CropSense test message: WhatsApp alerts are working."
+    )
+    sent = send_whatsapp(recipient, message)
+    sent_at: str | None = None
+    if sent:
+        sent_at = datetime.now(timezone.utc).isoformat()
+        record_sent_alert("test", farm_data["id"], sent_at)
+    return {
+        "sent": sent,
+        "configured": True,
+        "to": recipient,
+        "sentAt": sent_at,
+    }

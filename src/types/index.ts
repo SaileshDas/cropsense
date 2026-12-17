@@ -78,6 +78,7 @@ export interface CropHealth {
   dataSource: string;
   isFallback: boolean;
   modelVersion: string;
+  waterSavedEstimate?: WaterSavedEstimate;
 }
 
 export interface SoilSensorReading {
@@ -111,6 +112,13 @@ export interface SoilSensorCalibrationResponse {
   calibration: SoilSensorCalibration | null;
 }
 
+export interface WaterSavedEstimate {
+  liters: number;
+  isEstimate: boolean;
+  basis: string;
+  sinceDate: string | null;
+}
+
 export interface IrrigationRecommendation {
   soilMoisture: number; // percentage (e.g. 20% or 40%)
   soilMoistureSource: string;
@@ -130,6 +138,7 @@ export interface IrrigationRecommendation {
   dataSource: string;
   isFallback: boolean;
   modelVersion: string;
+  waterSavedEstimate?: WaterSavedEstimate;
 }
 
 export interface Advisory {
@@ -152,6 +161,20 @@ export interface Alert {
   message: string;
   actionRequired: string;
   timestamp: string;
+}
+
+export interface NotificationStatus {
+  configured: boolean;
+  lastSentAt: string | null;
+  requiresApiKey?: boolean;
+}
+
+export interface NotificationTestResponse {
+  sent: boolean;
+  configured: boolean;
+  to?: string;
+  sentAt?: string | null;
+  detail?: string;
 }
 
 export interface AppSettings {
