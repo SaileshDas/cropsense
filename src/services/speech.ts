@@ -1,3 +1,5 @@
+let playbackGeneration = 0;
+
 export function isSpeechSupported(): boolean {
   try {
     return (
@@ -11,6 +13,7 @@ export function isSpeechSupported(): boolean {
 }
 
 export function stopSpeaking(): void {
+  playbackGeneration += 1;
   if (!isSpeechSupported()) return;
   try {
     window.speechSynthesis.cancel();
@@ -45,6 +48,7 @@ export function speakTexts(
   language: 'en' | 'hi',
   onEnd?: () => void,
 ): void {
+  const generation = ++playbackGeneration;
   if (!isSpeechSupported()) {
     onEnd?.();
     return;
@@ -63,6 +67,7 @@ export function speakTexts(
     let finished = false;
 
     const finish = () => {
+      if (generation !== playbackGeneration) return;
       if (!finished) {
         finished = true;
         onEnd?.();
@@ -70,6 +75,7 @@ export function speakTexts(
     };
 
     const speakNext = () => {
+      if (generation !== playbackGeneration) return;
       if (index >= queue.length) {
         finish();
         return;
@@ -87,6 +93,6 @@ export function speakTexts(
 
     speakNext();
   } catch {
-    onEnd?.();
+    if (generation === playbackGeneration) onEnd?.();
   }
 }

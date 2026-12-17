@@ -176,6 +176,17 @@ The frontend uses `/api` by default and proxies to the local FastAPI app. If nee
 $env:VITE_API_BASE_URL = "http://127.0.0.1:8000"
 ```
 
+### WhatsApp notifications
+
+Configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER`,
+along with `TWILIO_CONTENT_SID` for an approved WhatsApp Content Template that
+accepts one variable (`{{1}}`). Set `TWILIO_STATUS_CALLBACK_URL` to the public,
+exact URL for `POST /api/notifications/status`; Twilio uses this signed callback
+to remove failed messages from the alert cooldown. Without the template and
+callback URL, WhatsApp notifications are reported as unconfigured. Free-form
+messages are sent only when the caller explicitly confirms that the 24-hour
+customer-service window is open.
+
 ## Usage
 
 After both services are running:
@@ -220,6 +231,9 @@ All routes are under `/api` and accept an optional `language` query parameter, f
 | GET | `/api/crop-health` | Crop condition summary and score |
 | GET | `/api/alerts` | Weather and crop alerts |
 | GET | `/api/advisories` | Farmer guidance and next actions |
+| GET | `/api/notifications/status` | WhatsApp configuration and latest send time |
+| POST | `/api/notifications/test` | Send a test WhatsApp message |
+| POST | `/api/notifications/status` | Signed Twilio delivery-status callback |
 
 ### Example response
 

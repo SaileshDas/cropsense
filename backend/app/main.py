@@ -6,8 +6,10 @@ import asyncio
 import hmac
 import logging
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Literal
+from urllib.parse import parse_qsl
 from pydantic import BaseModel, Field, model_validator
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
@@ -27,6 +29,7 @@ from .database import (
     get_soil_sensor_readings,
     log_irrigation_decision,
     record_sent_alert,
+    resolve_notification_status,
     save_profile,
     save_sensor_calibration,
     save_soil_sensor_reading,
@@ -35,6 +38,7 @@ from .notifications import (
     format_whatsapp_recipient,
     is_whatsapp_configured,
     send_whatsapp,
+    verify_twilio_signature,
 )
 from .predictions import build_advisories, build_alerts, estimate_water_saved, predict
 from .weather import get_weather
@@ -83,6 +87,7 @@ _weather_cache: dict | None = None
 _weather_cache_until: datetime | None = None
 _weather_cache_key: tuple[float, float, float] | None = None
 _weather_lock = asyncio.Lock()
+_notification_lock = threading.Lock()
 logger = logging.getLogger(__name__)
 # Stop treating the sensor as live shortly after its regular updates stop.
 SOIL_SENSOR_MAX_AGE = timedelta(minutes=2)
@@ -191,6 +196,18 @@ def _notify_critical_alerts(
     language: str,
 ) -> None:
     """Best-effort WhatsApp notification for critical alerts, debounced per alert type."""
+    with _notification_lock:
+        _notify_critical_alerts_locked(profile, weather, soil_moisture, soil_source, alerts, language)
+
+
+def _notify_critical_alerts_locked(
+    profile: dict,
+    weather: dict,
+    soil_moisture: float,
+    soil_source: str,
+    alerts: list[dict],
+    language: str,
+) -> None:
     try:
         if not is_whatsapp_configured():
             return
@@ -228,8 +245,9 @@ def _notify_critical_alerts(
                     pass
 
             message = f"CropSense: {alert['title']} — {alert['actionRequired']}"
-            if send_whatsapp(recipient, message):
-                record_sent_alert(alert_type, farm_id, now.isoformat())
+            message_sid = send_whatsapp(recipient, message, content_variables={"1": message})
+            if message_sid:
+                record_sent_alert(alert_type, farm_id, now.isoformat(), message_sid)
     except Exception as exc:
         logger.warning("Critical alert notification failed: %s", exc)
 
@@ -274,7 +292,15 @@ async def current_report(language: str = "en") -> dict:
         else None
     )
     alerts_list = build_alerts(weather, prediction, language)
-    _notify_critical_alerts(profile, weather, soil_moisture, soil_source, alerts_list, language)
+    await asyncio.to_thread(
+        _notify_critical_alerts,
+        profile,
+        weather,
+        soil_moisture,
+        soil_source,
+        alerts_list,
+        language,
+    )
     return {
         "weather": weather,
         **prediction,
@@ -513,6 +539,31 @@ def notification_status() -> dict:
     }
 
 
+@app.post("/api/notifications/status")
+async def notification_delivery_status(request: Request) -> dict:
+    callback_url = os.environ.get("TWILIO_STATUS_CALLBACK_URL", "").strip()
+    auth_token = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+    if not callback_url or not auth_token:
+        raise HTTPException(status_code=503, detail="Twilio status callbacks are not configured.")
+
+    try:
+        body = (await request.body()).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="Invalid callback body.") from exc
+    parameters = dict(parse_qsl(body, keep_blank_values=True))
+    signature = request.headers.get("X-Twilio-Signature", "")
+    if not verify_twilio_signature(callback_url, parameters, signature, auth_token):
+        raise HTTPException(status_code=403, detail="Invalid Twilio callback signature.")
+
+    message_sid = parameters.get("MessageSid", "")
+    status = parameters.get("MessageStatus", parameters.get("SmsStatus", "")).lower()
+    if not message_sid or not status:
+        raise HTTPException(status_code=400, detail="Message SID and status are required.")
+    if not resolve_notification_status(message_sid, status):
+        raise HTTPException(status_code=503, detail="Notification is not registered yet; retry the callback.")
+    return {"received": True}
+
+
 @app.post("/api/notifications/test")
 def send_test_notification(
     x_sensor_key: str | None = Header(default=None),
@@ -542,13 +593,13 @@ def send_test_notification(
         if lang == "hi"
         else "CropSense test message: WhatsApp alerts are working."
     )
-    sent = send_whatsapp(recipient, message)
+    message_sid = send_whatsapp(recipient, message, content_variables={"1": message})
     sent_at: str | None = None
-    if sent:
+    if message_sid:
         sent_at = datetime.now(timezone.utc).isoformat()
-        record_sent_alert("test", farm_data["id"], sent_at)
+        record_sent_alert("test", farm_data["id"], sent_at, message_sid)
     return {
-        "sent": sent,
+        "sent": bool(message_sid),
         "configured": True,
         "to": recipient,
         "sentAt": sent_at,

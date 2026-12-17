@@ -39,8 +39,16 @@ export const SoilMoistureChart: React.FC<SoilMoistureChartProps> = ({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const toX = (idx: number) =>
-    points.length === 1 ? padLeft + plotW / 2 : padLeft + (idx / (points.length - 1)) * plotW;
+  const timestamps = points.map((point) => Date.parse(point.receivedAt));
+  const firstTimestamp = Math.min(...timestamps);
+  const timestampRange = Math.max(...timestamps) - firstTimestamp;
+  const useElapsedTime = timestamps.every(Number.isFinite) && timestampRange > 0;
+  const toX = (idx: number) => {
+    const position = useElapsedTime
+      ? (timestamps[idx] - firstTimestamp) / timestampRange
+      : idx / (points.length - 1);
+    return padLeft + position * plotW;
+  };
   const toY = (pct: number) => {
     const clamped = Math.max(0, Math.min(100, pct));
     return padTop + ((100 - clamped) / 100) * plotH;

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from backend.app import main
-from backend.app.database import get_irrigation_skip_summary, log_irrigation_decision
+from backend.app.database import database_mode, get_irrigation_skip_summary, log_irrigation_decision
 from backend.app.predictions import estimate_water_saved
 from backend.app.weather import fallback_weather
 
@@ -46,10 +46,15 @@ class WaterSavedTests(unittest.TestCase):
         self.addCleanup(self.temp_dir.cleanup)
         env = patch.dict(
             os.environ,
-            {"CROPSENSE_DB_PATH": os.path.join(self.temp_dir.name, "water.sqlite3")},
+            {
+                "CROPSENSE_DB_PATH": os.path.join(self.temp_dir.name, "water.sqlite3"),
+                "DATABASE_URL": "",
+                "POSTGRES_URL": "",
+            },
         )
         env.start()
         self.addCleanup(env.stop)
+        self.assertEqual(database_mode(), "sqlite")
         main._weather_cache = None
         main._weather_cache_until = None
         main._weather_cache_key = None

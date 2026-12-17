@@ -193,6 +193,14 @@ def initialize_database() -> None:
             sent_at TEXT NOT NULL
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS notification_messages (
+            message_sid TEXT PRIMARY KEY,
+            alert_type TEXT NOT NULL,
+            farm_id TEXT NOT NULL,
+            sent_at TEXT NOT NULL
+        )
+        """,
         f"""
         CREATE TABLE IF NOT EXISTS irrigation_decision_log (
             id {id_column},
@@ -343,14 +351,55 @@ def get_last_sent_alert_at(alert_type: str, farm_id: str) -> str | None:
     return row["sent_at"] if row is not None else None
 
 
-def record_sent_alert(alert_type: str, farm_id: str, sent_at: str) -> None:
-    """Persist a sent alert timestamp for debounce tracking."""
+def record_sent_alert(
+    alert_type: str,
+    farm_id: str,
+    sent_at: str,
+    message_sid: str | None = None,
+) -> None:
+    """Persist an accepted alert timestamp and its provider SID for status recovery."""
     initialize_database()
     with _connection() as connection:
         connection.execute(
             _sql("INSERT INTO sent_alerts (alert_type, farm_id, sent_at) VALUES (?, ?, ?)"),
             (alert_type, farm_id, sent_at),
         )
+        if message_sid:
+            connection.execute(
+                _sql(
+                    """INSERT INTO notification_messages
+                       (message_sid, alert_type, farm_id, sent_at) VALUES (?, ?, ?, ?)"""
+                ),
+                (message_sid, alert_type, farm_id, sent_at),
+            )
+
+
+def resolve_notification_status(message_sid: str, status: str) -> bool:
+    """Remove failed sends from debounce tracking while retaining callback idempotency."""
+    initialize_database()
+    with _connection() as connection:
+        message = connection.execute(
+            _sql(
+                """SELECT alert_type, farm_id, sent_at FROM notification_messages
+                   WHERE message_sid = ?"""
+            ),
+            (message_sid,),
+        ).fetchone()
+        if message is None:
+            return False
+
+        if status not in {"delivered", "read", "failed", "undelivered"}:
+            return True
+
+        if status in {"failed", "undelivered"}:
+            connection.execute(
+                _sql(
+                    """DELETE FROM sent_alerts
+                       WHERE alert_type = ? AND farm_id = ? AND sent_at = ?"""
+                ),
+                (message["alert_type"], message["farm_id"], message["sent_at"]),
+            )
+    return True
 
 
 def get_last_notification_sent_at() -> str | None:

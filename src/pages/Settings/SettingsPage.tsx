@@ -10,6 +10,9 @@ export const SettingsPage: React.FC = () => {
   const { settings, updateSettings } = useApp();
   const { t } = useI18n();
   const [notifStatus, setNotifStatus] = useState<NotificationStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [statusError, setStatusError] = useState(false);
+  const [statusRetry, setStatusRetry] = useState(0);
   const [sensorKey, setSensorKey] = useState('');
   const [sendingTest, setSendingTest] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
@@ -20,13 +23,28 @@ export const SettingsPage: React.FC = () => {
     notificationService
       .getStatus()
       .then((status) => {
-        if (active) setNotifStatus(status);
+        if (active) {
+          setNotifStatus(status);
+          setStatusLoading(false);
+        }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (active) {
+          setStatusError(true);
+          setStatusLoading(false);
+        }
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [statusRetry]);
+
+  const refreshNotificationStatus = () => {
+    setNotifStatus(null);
+    setStatusLoading(true);
+    setStatusError(false);
+    setStatusRetry((retry) => retry + 1);
+  };
 
   const handleSendTest = async () => {
     setSendingTest(true);
@@ -154,19 +172,37 @@ export const SettingsPage: React.FC = () => {
               </div>
               <div>
                 <p className="font-extrabold text-[#161922] text-sm">
-                  {notifStatus?.configured ? t('Twilio WhatsApp configured') : t('Twilio WhatsApp not configured')}
+                  {statusLoading
+                    ? t('Loading WhatsApp status...')
+                    : statusError
+                      ? t('Could not load WhatsApp notification status.')
+                      : notifStatus?.configured
+                        ? t('Twilio WhatsApp configured')
+                        : t('Twilio WhatsApp not configured')}
                 </p>
                 <p className="font-mono text-xs text-[#585c6d] mt-0.5">
-                  {notifStatus?.lastSentAt
+                  {!statusLoading && !statusError && notifStatus?.lastSentAt
                     ? `${t('Last sent')}: ${new Date(notifStatus.lastSentAt).toLocaleString()}`
-                    : t('No alerts sent yet')}
+                    : !statusLoading && !statusError
+                      ? t('No alerts sent yet')
+                      : ''}
                 </p>
               </div>
             </div>
+            {statusError && (
+              <button
+                type="button"
+                onClick={refreshNotificationStatus}
+                disabled={statusLoading}
+                className="press-btn text-xs self-start sm:self-auto disabled:opacity-50"
+              >
+                <span>{t('Retry status check')}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleSendTest}
-              disabled={sendingTest || notifStatus?.configured === false}
+              disabled={sendingTest || statusLoading || statusError || notifStatus?.configured !== true}
               className="press-btn press-btn-primary text-xs self-start sm:self-auto disabled:opacity-50"
             >
               <span>{t(sendingTest ? 'Sending...' : 'Send test message')}</span>
