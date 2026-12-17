@@ -1,98 +1,67 @@
 # CropSense
-Helping farmers and maintaining sustainable development
 
+CropSense is a hyperlocal agrometeorological advisory system for Karnataka farms. It combines a saved farm profile, Open-Meteo weather data, and optional ESP32 soil-moisture readings to provide irrigation guidance, crop-health summaries, alerts, and localized advisories.
 
-CropSense is a lightweight agricultural monitoring dashboard that combines weather data, farm profile information, and crop decision logic into a simple farmer-friendly advisory system.
+The React + TypeScript frontend communicates with a FastAPI backend. Crop decisions use transparent rules; the optional ML component corrects only forecast values and is served only after passing its documented promotion gate.
 
-It is built with a React frontend and a FastAPI backend, and provides irrigation guidance, crop health insights, localized alerts, and weather-based recommendations for a farmer's saved farm profile.
+## What it does
 
-## Overview
+- Shows current weather conditions and a five-day forecast for the farm location.
+- Produces irrigation recommendations, crop-health scores, weather alerts, and actionable advisories.
+- Ingests soil-moisture readings from an ESP32 or Arduino-compatible field device.
+- Supports dry/wet voltage calibration and marks stale sensor readings as disconnected.
+- Labels fallback weather, estimated moisture, sensor data, and model-derived information.
+- Supports English and Hindi, farmer/farm setup, profile editing, and local theme/language preferences.
 
-CropSense helps farmers quickly understand:
+## Screenshots
 
-- current weather conditions
-- rainfall and forecast risk
-- soil moisture status
-- crop health and stress level
-- irrigation actions to take
-- localized alerts and advisories in English and Hindi
+The screenshots use illustrative sample API data, not live farm or sensor measurements.
+
+| Farm dashboard | Irrigation and soil sensor |
+|---|---|
+| ![CropSense dashboard](public/images/cropsense-dashboard.png) | ![CropSense irrigation and sensor page](public/images/cropsense-irrigation-sensor.png) |
 
 ## Architecture
 
-### High-level flow
+![CropSense system architecture](docs/architecture.svg)
 
-```text
-React frontend (Vite + TypeScript)
-        |
-        v
-FastAPI backend
-        |
-        +--> weather.py        -> Open-Meteo fetch + normalization + fallback handling
-        +--> ml/serve.py       -> optional model correction for daily forecast values
-        +--> predictions.py    -> irrigation logic, crop scoring, alerts, advisories
-        +--> database.py       -> SQLite farmer and farm profile
-        +--> data.py           -> estimated soil moisture fallback
-```
+The ESP32 is an external field device. This repository provides the HTTP ingestion and calibration APIs; it does not include ESP32 firmware. See [ESP32 soil sensor integration](#esp32-soil-sensor-integration) for the payload format.
 
-### Frontend
+### Main code areas
 
-Key frontend folders:
+- `src/pages/` and `src/components/` – dashboard, farm setup, weather, irrigation, crop health, advisories, alerts, and settings UI.
+- `src/services/` – typed frontend API access; network calls are kept out of page components.
+- `backend/app/main.py` – FastAPI routes, weather cache, sensor freshness/calibration, and report responses.
+- `backend/app/weather.py` – Open-Meteo request, normalization, and fallback weather.
+- `backend/app/predictions.py` – irrigation, crop-health, alert, and advisory rules.
+- `backend/app/database.py` – SQLite/PostgreSQL persistence for profiles, readings, and calibration.
+- `backend/ml/` – feature builder, data preparation, evaluation, training, and optional forecast serving.
 
-- `src/App.tsx` – app routing and layout
-- `src/context/AppContext.tsx` – language/theme settings
-- `src/services/` – API calls and data access layer
-- `src/pages/` – dashboard, farm, weather, irrigation, alerts, and advisory pages
+## Current implementation
 
-### Backend
+- One farmer and farm profile is stored per installation. Local development defaults to `backend/cropsense.sqlite3`; `DATABASE_URL` or `POSTGRES_URL` enables PostgreSQL.
+- PostgreSQL is required for durable profiles and sensor data on Vercel. Without it, the Vercel SQLite fallback is ephemeral.
+- The latest 500 sensor readings are retained. A fresh calibrated reading is used for soil moisture; otherwise the app uses the clearly labelled estimated fallback.
+- Voltage-to-moisture calibration is a linear field estimate between measured dry and wet voltages, not a laboratory soil-water measurement.
+- The optional weather model currently does not pass the promotion gate, so the API continues to use raw forecasts.
+- Ragi vegetative-stage thresholds are implemented; other crops and stages use generic thresholds.
 
-Key backend modules:
+## ESP32 soil sensor integration
 
-- `backend/app/database.py` – SQLite persistence for farmer and farm profiles
-- `backend/app/main.py` – FastAPI entry point and route definitions
-- `backend/app/weather.py` – weather provider integration and fallback logic
-- `backend/app/predictions.py` – irrigation and crop prediction rules
-- `backend/app/database.py` – SQLite persistence for the farmer and farm profile
-- `backend/app/data.py` – estimated soil moisture fallback
-
-## Features
-
-- Weather dashboard with 5-day forecast
-- Crop health score and condition assessment
-- Irrigation recommendation engine
-- Alert generation for heat, rainfall, and crop stress
-- Advisory cards with action suggestions
-- English/Hindi language support
-- Local theme and language preferences via browser storage
-- First-run farmer and farm profile setup, with profile editing
-- Fallback sample weather when external weather services fail
-
-## Project status
-
-This project is currently an MVP and uses:
-
-- one farmer and farm profile stored in SQLite (`backend/cropsense.sqlite3` by default)
-- live soil sensor ingestion, with an estimated fallback until sensor calibration is configured
-- transparent rule-based crop advisories, separate from the optional weather correction model
-- a weather correction model that is served only after passing the documented promotion gate; the current evaluation has not passed, so the API keeps raw forecasts
-
-This keeps the system easy to inspect, test, and evolve.
-
-## Arduino soil sensor
-
-The backend accepts one soil sensor for the configured farm. Send an HTTP `POST`
-to `http://<computer-LAN-IP>:8000/api/sensors/soil-moisture` with JSON such as:
+The backend accepts one soil sensor stream for the configured farm. An ESP32 or Arduino-compatible controller on the same trusted network can send an HTTP `POST`
+to `http://<backend-LAN-IP>:8000/api/sensors/soil-moisture` with JSON such as:
 
 ```json
-{"deviceId":"field-node","rawAdc":2310,"voltage":1.87}
+{"deviceId":"esp32-field-node","rawAdc":2310,"voltage":1.87}
 ```
 
-The response includes the stored reading. The latest 500 readings are kept in
-the same SQLite database as the farm profile. `GET /api/sensors/soil-moisture`
-reports whether a reading arrived in the last 2 minutes. The dashboard shows the
-sensor as disconnected after a backend restart until a new reading arrives, and
-refreshes sensor and irrigation status every 2 seconds. Older readings are not
-used in recommendations. An uncalibrated sensor is shown as connected, while its
-moisture value remains the clearly labeled estimate until calibration is set.
+The response includes the stored reading. The latest 500 readings are retained
+with the profile in SQLite or PostgreSQL. `GET /api/sensors/soil-moisture`
+reports whether a reading arrived within the configured freshness window,
+which defaults to two minutes. Older readings are not used in recommendations.
+The dashboard refreshes sensor and irrigation status every two seconds.
+An uncalibrated sensor can be connected, but its moisture value remains a
+clearly labeled estimate until calibration is configured.
 
 ADC count and voltage are stored as raw device data. To use voltage in
 irrigation and crop-health recommendations, first measure the voltage with the
@@ -110,14 +79,16 @@ laboratory soil-water measurement. Until calibrated, the backend records the
 readings and continues to label and use the existing estimated fallback. The
 device may instead send a calibrated `moisturePercent` from 0 to 100.
 
-For an Arduino on the same Wi-Fi, start the backend so it listens on the LAN:
+For an ESP32 on the same Wi-Fi, start the backend so it listens on the LAN:
 
 ```powershell
 python -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000
 ```
 
-Use the computer's LAN IP in the Arduino URL. Keep the backend on a trusted
-local network; this MVP sensor endpoint does not authenticate devices.
+Use the computer's LAN IP in the ESP32 URL. Keep the backend on a trusted
+local network. For public deployments, set `CROPSENSE_SENSOR_API_KEY` and include
+the key in `X-Sensor-Key` or a Bearer authorization header. This MVP does not
+provide user authentication or per-device authorization.
 
 The first-run form asks for the farmer's name and contact details, farm location (latitude and longitude), area, crop and growth stage, soil type, and irrigation method. No demo profile is inserted. To store the database elsewhere, set `CROPSENSE_DB_PATH` before starting the backend. The current app stores one profile per installation; shared multi-user access needs authentication and is not enabled.
 
@@ -231,9 +202,11 @@ All routes are under `/api` and accept an optional `language` query parameter, f
 | GET | `/api/crop-health` | Crop condition summary and score |
 | GET | `/api/alerts` | Weather and crop alerts |
 | GET | `/api/advisories` | Farmer guidance and next actions |
-| GET | `/api/notifications/status` | WhatsApp configuration and latest send time |
-| POST | `/api/notifications/test` | Send a test WhatsApp message |
-| POST | `/api/notifications/status` | Signed Twilio delivery-status callback |
+| POST | `/api/sensors/soil-moisture` | Ingest ESP32/Arduino soil-sensor data |
+| GET | `/api/sensors/soil-moisture` | Sensor connection and latest-reading status |
+| GET | `/api/sensors/soil-moisture/history` | Recent retained sensor readings |
+| GET | `/api/sensors/calibration` | Current sensor calibration status |
+| PUT | `/api/sensors/calibration` | Save dry/wet voltage calibration |
 
 ### Example response
 
@@ -297,6 +270,7 @@ CropSense/
 │   │   ├── __init__.py
 │   │   ├── crop_config.py
 │   │   ├── data.py
+│   │   ├── database.py
 │   │   ├── main.py
 │   │   ├── predictions.py
 │   │   └── weather.py
@@ -312,6 +286,9 @@ CropSense/
 │       ├── test_ml.py
 │       └── test_predictions.py
 ├── public/
+│   └── images/
+├── docs/
+│   └── architecture.svg
 ├── src/
 │   ├── App.tsx
 │   ├── components/
@@ -334,9 +311,10 @@ CropSense/
 
 ## Future scope
 
-- connect to real farm sensor data
 - improve and validate the optional weather correction model against proxy truth and, when available, local observations
 - add authentication for shared multi-user deployments
+- support multiple authenticated farms and sensor devices
+- add ESP32 firmware examples and signed device provisioning
 - support historical analytics and multi-farm management
 - expand irrigation automation and remote monitoring
 
