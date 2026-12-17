@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title description">
+  <title id="title">CropSense system architecture</title>
+  <desc id="description">Open-Meteo weather and an optional external ESP32 soil-moisture sensor feed CropSense persistence and advisory services, which power the farmer dashboard.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#343a91"/>
+    </marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #171a24; }
+      .title { font-size: 30px; font-weight: 700; }
+      .subtitle { font-size: 15px; fill: #555b70; }
+      .heading { font-size: 17px; font-weight: 700; }
+      .copy { font-size: 13px; fill: #41475b; }
+      .small { font-size: 11px; fill: #555b70; }
+      .tag { font-size: 10px; font-weight: 700; letter-spacing: 1px; }
+      .card { fill: #fffdf8; stroke: #171a24; stroke-width: 2; }
+      .weather { fill: #eef4ff; }
+      .sensor { fill: #f3f8df; }
+      .backend { fill: #f4efe6; }
+      .frontend { fill: #e9eaff; }
+      .edge { fill: none; stroke: #343a91; stroke-width: 2.5; marker-end: url(#arrow); }
+      .optional { stroke-dasharray: 8 7; }
+    </style>
+  </defs>
+
+  <rect width="1440" height="900" fill="#f4efe6"/>
+  <text class="title" x="48" y="58">CropSense | system architecture</text>
+  <text class="subtitle" x="48" y="86">Weather refinement is optional; crop decisions remain transparent, rule-based, and separate from the forecast model.</text>
+
+  <rect class="card weather" x="48" y="150" width="250" height="142" rx="18"/>
+  <text class="tag" x="70" y="180" fill="#343a91">WEATHER SOURCE</text>
+  <text class="heading" x="70" y="210">Open-Meteo</text>
+  <text class="copy" x="70" y="235">Current conditions + 5-day</text>
+  <text class="copy" x="70" y="255">daily forecast for farm location</text>
+  <text class="small" x="70" y="276">External provider; fallback is labelled</text>
+
+  <rect class="card sensor" x="48" y="365" width="250" height="178" rx="18"/>
+  <text class="tag" x="70" y="395" fill="#343a91">OPTIONAL FIELD DEVICE</text>
+  <text class="heading" x="70" y="426">ESP32 + soil probe</text>
+  <text class="copy" x="70" y="451">Sends ADC, voltage, or calibrated %</text>
+  <text class="copy" x="70" y="474">over the farm's trusted network</text>
+  <text class="small" x="70" y="505">Device firmware is external to this repo</text>
+  <text class="small" x="70" y="523">Arduino-compatible JSON endpoint</text>
+
+  <rect class="card backend" x="48" y="635" width="250" height="150" rx="18"/>
+  <text class="tag" x="70" y="665" fill="#343a91">PERSISTENCE</text>
+  <text class="heading" x="70" y="696">SQLite / PostgreSQL</text>
+  <text class="copy" x="70" y="721">Farmer + farm profile</text>
+  <text class="copy" x="70" y="742">Sensor readings + calibration</text>
+  <text class="small" x="70" y="766">Latest 500 sensor readings retained</text>
+
+  <rect class="card weather" x="365" y="150" width="300" height="190" rx="18"/>
+  <text class="tag" x="389" y="180" fill="#343a91">WEATHER PIPELINE</text>
+  <text class="heading" x="389" y="210">Fetch → normalize → cache</text>
+  <text class="copy" x="389" y="238">10-minute cache; sample fallback</text>
+  <line x1="389" y1="255" x2="637" y2="255" stroke="#cdd4e5"/>
+  <text class="copy" x="389" y="280">Optional validated ML correction</text>
+  <text class="small" x="389" y="305">Only with a promoted artifact; else raw forecast</text>
+  <text class="small" x="389" y="324">Current temperature and rainfall stay provider values</text>
+
+  <rect class="card sensor" x="365" y="390" width="300" height="190" rx="18"/>
+  <text class="tag" x="389" y="420" fill="#343a91">SENSOR API</text>
+  <text class="heading" x="389" y="450">FastAPI ingest + calibration</text>
+  <text class="copy" x="389" y="478">POST /api/sensors/soil-moisture</text>
+  <text class="copy" x="389" y="502">PUT /api/sensors/calibration</text>
+  <text class="copy" x="389" y="526">Freshness window defaults to 2 minutes</text>
+  <text class="small" x="389" y="553">Optional CROPSENSE_SENSOR_API_KEY</text>
+
+  <rect class="card backend" x="750" y="248" width="300" height="250" rx="18"/>
+  <text class="tag" x="774" y="278" fill="#343a91">DECISION PIPELINE</text>
+  <text class="heading" x="774" y="308">CropSense rules</text>
+  <text class="copy" x="774" y="337">Weather + freshest calibrated sensor</text>
+  <text class="copy" x="774" y="360">or clearly labelled moisture estimate</text>
+  <line x1="774" y1="380" x2="1022" y2="380" stroke="#c9c3b9"/>
+  <text class="copy" x="774" y="407">Irrigation + crop-health guidance</text>
+  <text class="copy" x="774" y="430">Alerts + localized advisories</text>
+  <text class="small" x="774" y="465">English / Hindi; rules do not depend on ML</text>
+
+  <rect class="card backend" x="750" y="565" width="300" height="140" rx="18"/>
+  <text class="tag" x="774" y="595" fill="#343a91">PERSISTENCE ADAPTER</text>
+  <text class="heading" x="774" y="625">Database layer</text>
+  <text class="copy" x="774" y="652">Local SQLite or configured PostgreSQL</text>
+  <text class="small" x="774" y="679">Vercel SQLite fallback is ephemeral</text>
+
+  <rect class="card frontend" x="1120" y="248" width="270" height="190" rx="18"/>
+  <text class="tag" x="1144" y="278" fill="#343a91">HTTP API</text>
+  <text class="heading" x="1144" y="308">FastAPI routes</text>
+  <text class="copy" x="1144" y="337">Profile, weather, irrigation, crop health</text>
+  <text class="copy" x="1144" y="360">Alerts, advisories, sensor status/history</text>
+  <text class="small" x="1144" y="397">JSON responses; ?language=en|hi</text>
+
+  <rect class="card frontend" x="1120" y="505" width="270" height="200" rx="18"/>
+  <text class="tag" x="1144" y="535" fill="#343a91">FARMER INTERFACE</text>
+  <text class="heading" x="1144" y="565">React + TypeScript</text>
+  <text class="copy" x="1144" y="594">Dashboard, weather, farm setup</text>
+  <text class="copy" x="1144" y="617">Irrigation, crop health, alerts</text>
+  <text class="copy" x="1144" y="640">Advisories + sensor calibration</text>
+  <text class="small" x="1144" y="676">Vite development server / web deployment</text>
+
+  <path class="edge" d="M298 220H365"/>
+  <path class="edge optional" d="M298 450H365"/>
+  <path class="edge" d="M515 340V390"/>
+  <path class="edge" d="M665 245H710V310H750"/>
+  <path class="edge" d="M665 485H710V450H750"/>
+  <path class="edge" d="M298 710H700V650H750"/>
+  <path class="edge" d="M900 498V565"/>
+  <path class="edge" d="M1050 370H1120"/>
+  <path class="edge" d="M1255 438V505"/>
+  <path class="edge optional" d="M1050 625H1085V407H1120"/>
+
+  <rect x="365" y="630" width="300" height="92" rx="14" fill="#fffdf8" stroke="#aaa395" stroke-width="1.5"/>
+  <text class="tag" x="387" y="658" fill="#343a91">MODEL SAFETY GATE</text>
+  <text class="copy" x="387" y="683">Raw forecast remains active unless the candidate</text>
+  <text class="copy" x="387" y="703">beats baseline on required time + location splits.</text>
+
+  <text class="small" x="48" y="844">Dashed arrows indicate optional / externally supplied components. ESP32 hardware and firmware are not included in this repository.</text>
+</svg>
