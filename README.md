@@ -202,6 +202,9 @@ All routes are under `/api` and accept an optional `language` query parameter, f
 | GET | `/api/crop-health` | Crop condition summary and score |
 | GET | `/api/alerts` | Weather and crop alerts |
 | GET | `/api/advisories` | Farmer guidance and next actions |
+| GET | `/api/notifications/status` | WhatsApp configuration and latest send time |
+| POST | `/api/notifications/test` | Send a test WhatsApp message |
+| POST | `/api/notifications/status` | Signed Twilio delivery-status callback |
 | POST | `/api/sensors/soil-moisture` | Ingest ESP32/Arduino soil-sensor data |
 | GET | `/api/sensors/soil-moisture` | Sensor connection and latest-reading status |
 | GET | `/api/sensors/soil-moisture/history` | Recent retained sensor readings |
